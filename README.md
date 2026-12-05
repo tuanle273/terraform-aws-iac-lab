@@ -1,118 +1,115 @@
-# Terraform trên AWS · Lab dev và prod
+# Terraform + AWS Emulator · Lab dev và prod
 
-Bài thực hành tiếng Việt về Infrastructure as Code (IaC). Sinh viên dùng Terraform để tạo bucket S3, đọc plan, kiểm tra kết quả trên AWS rồi dọn tài nguyên. Dự trù 30 phút khi công cụ và quyền AWS đã sẵn sàng. Mỗi môi trường chỉ tạo một bucket S3 rỗng, mặc định ở Singapore (`ap-southeast-1`).
+Bài thực hành IaC khoảng 30 phút. Sinh viên dùng Terraform để tạo bucket S3 trên **AWS Emulator chính thức**, đọc plan, so sánh hai môi trường và dọn tài nguyên. AWS Emulator chạy bằng Docker ngay trên máy, nên cả lớp có thể thực hành mà không cần tài khoản AWS. [Tài liệu AWS Emulator](https://docs.aws.amazon.com/emulator/)
 
 | | `dev` | `prod` |
 |---|---|---|
 | Root module | `environments/dev` | `environments/prod` |
 | Tiền tố tên bucket | `iac-lab-dev-` | `iac-lab-prod-` |
 | S3 Versioning | Tắt | Bật |
-| Chặn truy cập công khai | Bật | Bật |
-| Tài nguyên Terraform quản lý | Bucket + cấu hình chặn public | Bucket + cấu hình chặn public + cấu hình versioning |
+| Cấu hình chặn truy cập công khai | Bật | Bật |
+| Tài nguyên trong plan đầu tiên | 2 | 3 |
 
-Hai root cùng gọi `modules/storage`. Mỗi root giữ state local riêng để có thể tạo và xóa độc lập. Tên bucket có hậu tố do provider tạo, nên các nhóm có thể dùng chung AWS account mà vẫn tạo bucket riêng. `prod` là môi trường mô phỏng trong lớp. Với dự án làm chung, có thể chuyển sang [backend S3 có khóa state](https://developer.hashicorp.com/terraform/language/backend/s3) và cấp quyền triển khai riêng cho từng môi trường.
+Hai root gọi chung `modules/storage` và giữ hai Terraform state local. Terraform gửi request S3 tới `https://127.0.0.1:9297`. Cả hai môi trường nằm trong cùng một AWS Emulator, với các bucket riêng.
 
-## 1. Chuẩn bị và chạy thử trên máy
+## 1. Chuẩn bị
 
-Cần [Git](https://git-scm.com/install/) và [Terraform 1.14 trở lên](https://developer.hashicorp.com/terraform/install). Các lệnh Terraform bên dưới chạy từ thư mục repo trên PowerShell, Bash hoặc zsh.
+Cài [Git](https://git-scm.com/install/), [Terraform 1.14 trở lên](https://developer.hashicorp.com/terraform/install) và [Docker có Compose v2](https://docs.docker.com/compose/install/). Dùng Linux containers nếu chạy Docker Desktop trên Windows. Lần đầu cần Internet để tải base image, AWS Emulator và Terraform AWS provider. Nên thực hiện bước này trước giờ demo.
 
 ```sh
 git clone https://github.com/tuanle273/terraform-aws-iac-lab.git
 cd terraform-aws-iac-lab
-
-terraform fmt -check -recursive
-terraform -chdir=environments/dev init -lockfile=readonly
-terraform -chdir=environments/dev validate
-terraform -chdir=environments/dev test
-
-terraform -chdir=environments/prod init -lockfile=readonly
-terraform -chdir=environments/prod validate
-terraform -chdir=environments/prod test
 ```
 
-Khi nhận bài lab dưới dạng ZIP, giải nén rồi mở terminal tại thư mục có file README. Tiếp tục từ lệnh `terraform fmt`.
+Nếu dùng ZIP, giải nén rồi mở terminal tại thư mục có README. Chạy các lệnh còn lại từ thư mục đó. Các lệnh chính dùng được trong PowerShell, Bash và zsh.
 
-`init` tải AWS provider, nên lần đầu cần Internet và có thể mất vài phút. `test` dùng AWS provider giả lập để kiểm tra cấu hình versioning và chặn public của từng môi trường. GitHub Actions cũng chạy các kiểm tra này, không cần AWS credentials.
+## 2. Khởi động AWS Emulator
 
-## 2. Kết nối AWS
-
-Cài [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) và dùng AWS sandbox được cấp cho buổi học. Role cần quyền tạo, đọc, gắn tag và xóa bucket S3, quản lý cấu hình Block Public Access và bật versioning. Bài tập tải tệp cần thêm quyền đọc, ghi và xóa object.
-
-Nếu lớp dùng IAM Identity Center, dùng profile giảng viên cung cấp. Nếu chưa có profile, cấu hình theo [hướng dẫn AWS CLI cho IAM Identity Center](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.html). Ví dụ dưới đây dùng profile `lab`; đổi thành tên profile được cấp.
-
-```powershell
-# PowerShell
-aws sso login --profile lab
-$env:AWS_PROFILE = "lab"
-aws sts get-caller-identity
+```sh
+docker compose up --build --wait
+docker compose cp emulator:/home/emulator/.aws/emulator/9297/. .emulator
 ```
 
-```bash
-# Bash / zsh
-aws sso login --profile lab
-export AWS_PROFILE=lab
-aws sts get-caller-identity
-```
-
-Nếu sandbox cung cấp thông tin đăng nhập tạm thời qua biến môi trường, dùng terminal đã nạp chúng và chạy `aws sts get-caller-identity`. Kiểm tra `Account` và `Arn` trước khi apply. Terraform đọc thông tin đăng nhập từ cùng terminal. Giữ state trên máy để cuối buổi còn dọn được tài nguyên.
+Compose đợi endpoint sẵn sàng trước khi trả về. Lệnh thứ hai lấy chứng chỉ HTTPS và credentials tạm của lần chạy hiện tại vào `.emulator/`, thư mục đã được Git bỏ qua. Terraform dùng chúng để kết nối và xác minh ID tài khoản giả lập. Sau khi restart hoặc tạo lại container, chạy lại lệnh `docker compose cp`. [Cách AWS Emulator cấp credentials và chứng chỉ](https://docs.aws.amazon.com/emulator/latest/userguide/cli-reference.html)
 
 ## 3. Triển khai dev
 
 ```sh
-terraform -chdir=environments/dev plan -out=lab.tfplan
+terraform -chdir=environments/dev init -lockfile=readonly
+terraform -chdir=environments/dev plan "-out=lab.tfplan"
 terraform -chdir=environments/dev apply lab.tfplan
 terraform -chdir=environments/dev output
 terraform -chdir=environments/dev state list
 terraform -chdir=environments/dev plan
 ```
 
-Đọc plan trước khi apply. Lần đầu, `dev` dự kiến báo `2 to add`. Sau khi apply, ghi lại tên bucket từ `output`. Plan lần hai dự kiến báo `No changes` vì hạ tầng đã khớp với cấu hình.
+Trước khi apply, đọc các dòng có dấu `+`. Plan đầu tiên dự kiến báo `2 to add`. Sau apply, ghi lại tên bucket và giá trị `versioning_enabled = false`. Plan lần hai dự kiến báo `No changes`.
 
-## 4. Đối chiếu với prod
-
-```sh
-terraform -chdir=environments/prod plan -out=lab.tfplan
-```
-
-Tìm `aws_s3_bucket_versioning.lab[0]` trong plan. `prod` dự kiến báo `3 to add`. Có thể dừng ở đây để cả lớp chỉ tạo tài nguyên `dev`. Nếu triển khai cả hai để trình chiếu, chạy tiếp hai lệnh sau.
+## 4. So sánh và triển khai prod
 
 ```sh
+terraform -chdir=environments/prod init -lockfile=readonly
+terraform -chdir=environments/prod plan "-out=lab.tfplan"
 terraform -chdir=environments/prod apply lab.tfplan
 terraform -chdir=environments/prod output
+terraform -chdir=environments/prod state list
 ```
 
-Trong S3 Console, mở bucket bằng tên Terraform in ra. Xem **Block public access** trong **Permissions** và **Bucket Versioning** trong **Properties**. Đối chiếu hai file `terraform.tfstate` trong hai root sau khi đã apply cả hai.
+Tìm `aws_s3_bucket_versioning.lab[0]` trong plan. `prod` dự kiến báo `3 to add` và sau apply in `versioning_enabled = true`. So sánh tên bucket và danh sách tài nguyên trong hai state.
+
+### Kiểm tra qua API bằng AWS CLI (tùy chọn)
+
+Nếu đã cài [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), dùng terminal riêng. Cấu hình sau trỏ AWS CLI vào file của lab.
+
+```powershell
+# PowerShell
+$env:AWS_CONFIG_FILE = ".emulator/emulator_credentials"
+$env:AWS_SHARED_CREDENTIALS_FILE = ".emulator/emulator_credentials"
+```
+
+```bash
+# Bash / zsh
+export AWS_CONFIG_FILE=.emulator/emulator_credentials
+export AWS_SHARED_CREDENTIALS_FILE=.emulator/emulator_credentials
+```
+
+```sh
+aws --profile default --region ap-southeast-1 --endpoint-url https://127.0.0.1:9297 --ca-bundle .emulator/ca.pem sts get-caller-identity
+aws --profile default --region ap-southeast-1 --endpoint-url https://127.0.0.1:9297 --ca-bundle .emulator/ca.pem s3 ls
+```
+
+STS phải trả về account `000000000000`. Lệnh S3 liệt kê hai bucket của bài lab nếu cả hai đã được apply.
 
 ## 5. Dọn tài nguyên
 
-Trong cùng AWS account và terminal đã dùng để apply, chạy `destroy` ở từng môi trường đã tạo. Xem danh sách trước khi xác nhận bằng `yes`.
+Khi emulator còn chạy, dùng `destroy` ở từng môi trường đã apply và xác nhận bằng `yes`. Sau đó dừng Docker Compose.
 
 ```sh
 terraform -chdir=environments/prod destroy
 terraform -chdir=environments/dev destroy
+docker compose down
 ```
 
-Quay lại trang **Buckets** trên S3 Console để xác nhận các bucket của bài lab đã biến mất. Nếu có upload dữ liệu thử, chỉ làm trống bucket do mình vừa tạo. Trong S3 Console, chọn bucket rồi chọn **Empty** để dọn cả phiên bản và delete marker nếu có, sau đó chạy lại `destroy`. Bài lab dùng `force_destroy = false` để dữ liệu tự tải lên không bị Terraform xóa tự động. [Hướng dẫn làm trống bucket S3](https://docs.aws.amazon.com/AmazonS3/latest/userguide/empty-bucket.html)
-
-AWS có thể tính phí request, lưu trữ và truyền dữ liệu theo khu vực. Nếu làm bài tập, chỉ dùng tệp văn bản nhỏ và dọn ngay sau buổi học. [Bảng giá Amazon S3](https://aws.amazon.com/s3/pricing/)
+AWS Emulator giữ tài nguyên trong RAM. Nếu đã dừng hoặc restart container trong lúc làm bài, tài nguyên cũ mất nhưng state local vẫn còn. Khởi động lại emulator, copy lại credentials và chạy `plan`. Với state cùng bài lab, Terraform sẽ nhận ra bucket cũ đã biến mất và đề xuất tạo lại. [Vòng đời của AWS Emulator](https://docs.aws.amazon.com/emulator/latest/userguide/cli-reference.html)
 
 ## Kịch bản trình chiếu và bài tập
 
-1. **5 phút** · Mở hai root và module chung. Chỉ ra region, biến `environment`, `count` của versioning và vị trí state.
-2. **10 phút** · Chạy plan, apply và plan lần hai ở `dev`. Giải thích vì sao hai lần plan cho kết quả khác nhau.
-3. **10 phút** · Đọc plan `prod`. Nếu có thời gian, tạo bucket `prod` và kiểm tra trực tiếp trên S3 Console.
-4. **5 phút** · Destroy rồi kiểm tra trên S3 Console. Hỏi sinh viên vì sao chạy destroy ở một root chỉ tác động đến tài nguyên của root đó.
+1. **5 phút** · Mở hai root và module chung. Chỉ ra endpoint local, biến `environment`, `count` của versioning và vị trí hai state.
+2. **10 phút** · Chạy plan, apply, rồi chạy plan lần hai ở `dev`. Giải thích vì sao kết quả plan khác nhau.
+3. **10 phút** · Chạy `prod`. So sánh hai state và liệt kê bucket qua AWS CLI nếu đã cài.
+4. **5 phút** · Destroy `dev` trước, đọc `terraform -chdir=environments/prod state list` và, nếu dùng AWS CLI, liệt kê bucket để xác nhận `prod` vẫn tồn tại. Sau đó destroy `prod` và dừng container.
 
-**Bài tập tại lớp** · Thêm tag `Class = "iac-demo"` vào bucket trong module chung. Chạy plan ở `dev` đã apply, xác định ký hiệu `~` và dự đoán kết quả sau apply. Chạy plan ở `prod` để quan sát module dùng chung. Nếu apply bài tập, hãy tạo lại file plan sau khi sửa code.
+**Bài tập** · Khi cả hai môi trường đang chạy, thêm tag `Class = "iac-demo"` vào bucket trong module chung. Chạy plan ở mỗi root để tìm ký hiệu `~`. Apply riêng `dev`, rồi chạy lại hai plan để kiểm chứng thời điểm từng môi trường nhận thay đổi.
 
-**Bài tập thêm** · Tải một tệp nhỏ lên bucket `prod`, sửa nội dung và tải lại cùng tên. Bật **Show versions** trong S3 Console để xem các phiên bản. AWS khuyến nghị chờ 15 phút sau lần đầu bật versioning trước khi ghi object, nên phần này phù hợp làm ngoài phần demo ngắn. [Hướng dẫn S3 Versioning](https://docs.aws.amazon.com/AmazonS3/latest/userguide/versioning-workflows.html)
+## Kiểm tra tự động và lỗi thường gặp
 
-## Lỗi thường gặp
+`terraform fmt -check -recursive`, `validate` và `terraform test` vẫn có thể chạy sau khi `init`, kể cả khi Docker tắt. Hai test dùng provider giả lập của Terraform để kiểm tra logic module. Chạy `apply` khi Docker bật để kiểm tra các request thực sự đi qua AWS Emulator. [Terraform provider mocking](https://developer.hashicorp.com/terraform/language/tests/mocking)
 
-| Triệu chứng | Cách kiểm tra |
+Bài lab khóa AWS provider ở `6.22.1` để dùng API gắn tag S3 mà emulator hỗ trợ. Nếu đã clone bản cũ, chạy `terraform -chdir=environments/dev init -upgrade` và lặp lại với `prod` để đổi provider. [Giới hạn S3 Control của AWS Emulator](https://github.com/aws/aws-emulator/issues/56)
+
+| Triệu chứng | Cách xử lý |
 |---|---|
-| `No valid credential sources found` hoặc phiên đăng nhập hết hạn | Kiểm tra `AWS_PROFILE`, làm mới phiên đăng nhập và chạy lại `aws sts get-caller-identity`. |
-| `AccessDenied` | Kiểm tra account, role và quyền S3 trên sandbox. Hỏi giảng viên nếu sandbox chặn thao tác. |
-| `BucketNotEmpty` khi destroy | Làm trống đúng bucket của bài lab, gồm phiên bản và delete marker nếu có, rồi chạy lại destroy. |
-| Plan bị cũ hoặc vừa đổi cấu hình | Tạo lại plan bằng `terraform plan -out=lab.tfplan` trong đúng root trước khi apply. |
-| Sandbox không hỗ trợ Singapore | Đặt `TF_VAR_aws_region` sang region được cấp trước khi plan, giữ nguyên region đến hết lúc destroy. |
+| Cổng `9297` đang được dùng | Dừng phiên AWS Emulator cũ hoặc container khác đang giữ cổng trước khi chạy Compose. |
+| `connection refused` | Chạy `docker compose ps` và `docker compose logs emulator` để kiểm tra trạng thái. |
+| Lỗi credentials hoặc chứng chỉ | Kiểm tra container đã sẵn sàng, rồi chạy lại `docker compose cp` để lấy thông tin của lần chạy hiện tại. Nếu terminal đã nạp credentials AWS khác, mở terminal sạch. |
+| Plan cũ sau khi sửa code hoặc restart | Tạo lại plan ở đúng root trước khi apply. |
