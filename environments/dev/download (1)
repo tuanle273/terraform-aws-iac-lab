@@ -1,0 +1,15 @@
+# Terraform giữ lock file trong Git, còn state và plan ở máy chạy.
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+crash*.log
+.terraformrc
+terraform.rc
+.env

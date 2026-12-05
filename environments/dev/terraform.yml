@@ -1,0 +1,33 @@
+name: Terraform lab
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check ${{ matrix.environment }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [dev, prod]
+    env:
+      TF_IN_AUTOMATION: "true"
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@v4.0.1
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive
+      - run: terraform -chdir=environments/${{ matrix.environment }} init -input=false -lockfile=readonly
+      - run: terraform -chdir=environments/${{ matrix.environment }} validate
+      - run: terraform -chdir=environments/${{ matrix.environment }} test
